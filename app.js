@@ -4,16 +4,29 @@ function icon(n,w=24){return '<svg aria-hidden="true" width="'+w+'" height="'+w+
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,0),String(d.getDate()).padStart(2,0)].join('-'),dt=s=>new Date(s+'T12:00:00'),shift=(s,n)=>{let d=dt(s);d.setDate(d.getDate()+n);return iso(d)},day=s=>(dt(s).getDay()+6)%7,fmt=(s,opt={weekday:'short',day:'numeric',month:'short'})=>dt(s).toLocaleDateString('en-GB',opt)
 let today=iso(new Date()),date=today,page=0,tab=0,period=7
-let db=JSON.parse(localStorage.getItem(key)||'null')||{tasks:['Gym','Aptitude','LeetCode','Reading','Update resume','Submit report'].map((name,i)=>({name,id:i+1,start:today,days:i<3?all:i==3?'56':'',target:[1,20,5,10,1,1][i],unit:['','questions','problems','pages','',''][i],time:i?'':'06:00',goal:i==2?1:0})),logs:{},goals:[{id:1,name:'LeetCode',target:300,unit:'problems',base:0},{id:2,name:'Reading',target:10,unit:'books',base:0}]}
+let db=JSON.parse(localStorage.getItem(key)||'null')||{tasks:[],logs:{},goals:[],cleanStart:true}
+// Migrate only untouched starter records. Never remove a logged or edited task.
+if(!db.cleanStart){
+ const specs=[['Gym',1,'',all,'06:00',0],['Aptitude',20,'questions',all,'',0],['LeetCode',5,'problems',all,'',1],['Reading',10,'pages','56','',0],['Update resume',1,'','','',0],['Submit report',1,'','','',0]]
+ const starter=t=>{
+  const a=specs[t.id-1]
+  return a&&!t.end&&!('freq' in t)&&a.every((v,i)=>v===[t.name,t.target,t.unit,t.days,t.time,t.goal][i])
+ }
+ const sample=g=>g.base===0&&((g.id===1&&g.name==='LeetCode'&&g.target===300&&g.unit==='problems')||(g.id===2&&g.name==='Reading'&&g.target===10&&g.unit==='books'))
+ db.tasks=db.tasks.filter(t=>!starter(t)||Object.values(db.logs).some(l=>Object.hasOwn(l,t.id))||db.goals.some(g=>g.id===t.goal&&!sample(g)))
+ db.goals=db.goals.filter(g=>!sample(g)||db.tasks.some(t=>t.goal===g.id&&!t.end))
+ db.cleanStart=true
+}
 function save(){try{localStorage.setItem(key,JSON.stringify(db))}catch{alert('Storage unavailable. Changes will only last until you reload.')}render()}
 const list=s=>db.tasks.filter(t=>t.start<=s&&(!t.end||s<t.end)&&(t.days?t.days.includes(day(s)):s==t.start)),val=(t,s=date)=>db.logs[s]?.[t.id]||0
 function stats(s){let a=list(s),n=a.filter(t=>val(t,s)>=t.target).length;return {n,total:a.length,p:a.length?Math.round(n*100/a.length):0}}
 function streak(){let n=0,s=today;if(stats(s).p<100)s=shift(s,-1);while(stats(s).p==100){n++;s=shift(s,-1)}return n}
 const add='<button class="plus" aria-label="Add task" onclick="edit()">'+icon('plus',28)+'</button>',blank=s=>'<div class="box blank">'+s+'</div>',tabs=(a,b)=>'<div class="tabs">'+[a,b].map((x,i)=>'<button class="'+(tab==i?'selected':'')+'" onclick="tab='+i+';render()">'+x+'</button>').join('')+'</div>'
-function go(i){page=i;tab=0;date=today;window.scrollTo(0,0);render()}
+function go(i){if(!leaveBook())return;page=i;tab=0;date=today;window.scrollTo(0,0);render()}
 function render(){
 $('nav').innerHTML=['Home','Tasks','Progress'].map((n,i)=>'<button class="'+(i==page?'active':'')+'" onclick="go('+i+')"><span>'+icon(n,27)+'</span>'+n+'</button>').join('')
-main.innerHTML='<header><h1>'+[date==today?'Today':fmt(date,{day:'numeric',month:'long'}),'Tasks','Progress'][page]+'</h1>'+(page==2?'':add)+'</header>'+[home,tasks,progress][page]()}
+if(bookOpen)return drawBook()
+main.innerHTML='<header><h1>'+[date==today?'Today':fmt(date,{day:'numeric',month:'long'}),'Tasks','Progress'][page]+'</h1>'+(page==2?'':page==0?bookButton()+add:add)+'</header>'+[home,tasks,progress][page]()}
 function home(){let {n,total,p}=stats(date)
 return '<button class="flex date" onclick="calendar(date)">'+icon('date')+fmt(date)+icon('down')+'</button>'+(date!=today?'<button class="purple" style="margin-top:10px" onclick="go(0)">Back to today</button>':'')+'<div class="card"><div class="ring" style="--pc:'+p+'%"><b>'+p+'%</b></div><div class="divider"></div><div><h2 style="margin:0 0 8px">'+n+' of '+total+' done</h2><div class="flex start muted"><span class="purple">'+icon('fire',20)+'</span>'+streak()+' day streak</div></div></div>'+[true,false].map(r=>{
 let a=list(date).filter(t=>!!t.days==r)
@@ -45,7 +58,7 @@ sheet(esc(t.name),field('Completed out of '+t.target+' '+esc(t.unit),'amount',va
 const remove=(fn)=>'<button type="button" class="danger" onclick="'+fn+'">Delete</button>'
 function edit(id=0,r=page==1&&!tab){let t=find(id)||{name:'',target:1,start:date,days:r?all:''},days=t.days||all
 let start=t.days&&t.start<today&&id?today:t.start
-sheet(id?'Edit task':'Add task',field('Task name','name',t.name,'text','required maxlength=70 pattern=".*\\S.*"')+'<label>Repeat<select name="freq"><option value="once">One-time</option><option value="daily" '+(t.days==all?'selected':'')+'>Daily</option><option value="custom" '+(t.days&&t.days!=all?'selected':'')+'>Custom days</option></select></label><div class="days">'+[...week].map((w,i)=>'<button type="button" class="'+(days.includes(i)?'chosen':'')+'" onclick="this.classList.toggle(\'chosen\')">'+w+'</button>').join('')+'</div>'+field('Date or first day','start',start,'date','required')+'<div class="flex"><div class="wide">'+field('Target','target',t.target,'number','required min=1 max=999999')+'</div><div class="wide">'+field('Unit (optional)','unit',t.unit,'text','maxlength=24 placeholder="problems"')+'</div></div>'+field('Time (optional)','time',t.time,'time')+'<label>Contribute to goal<select name="goal"><option value="0">None</option>'+db.goals.map(g=>'<option value="'+g.id+'" '+(t.goal==g.id?'selected':'')+'>'+esc(g.name)+' · '+esc(g.unit)+'</option>').join('')+'</select></label>'+(id&&t.days?'<small>Changes apply from today onward. Previous days stay saved.</small>':''),o=>{
+sheet(id?'Edit task':'Add task',field('Task name','name',t.name,'text','required maxlength=70 pattern=".*\\S.*"')+'<label>Repeat<select name="freq"><option value="once">One-time</option><option value="daily" '+(t.days==all?'selected':'')+'>Daily</option><option value="custom" '+(t.days&&t.days!=all?'selected':'')+'>Custom days</option></select></label><div class="days">'+[...week].map((w,i)=>'<button type="button" class="'+(days.includes(i)?'chosen':'')+'" onclick="this.classList.toggle(\'chosen\')">'+w+'</button>').join('')+'</div>'+field('Date or first day','start',start,'date','required')+'<div class="flex"><div class="wide">'+field('Target','target',t.target,'number','required min=1 max=999999')+'</div><div class="wide">'+field('Unit (optional)','unit',t.unit,'text','maxlength=24 ')+'</div></div>'+field('Time (optional)','time',t.time,'time')+'<label>Contribute to goal<select name="goal"><option value="0">None</option>'+db.goals.map(g=>'<option value="'+g.id+'" '+(t.goal==g.id?'selected':'')+'>'+esc(g.name)+' · '+esc(g.unit)+'</option>').join('')+'</select></label>'+(id&&t.days?'<small>Changes apply from today onward. Previous days stay saved.</small>':''),o=>{
 let days=o.freq=='daily'?all:o.freq=='once'?'':[...document.querySelectorAll('.days button')].map((b,i)=>b.classList.contains('chosen')?i:'').join('')
 if(o.freq=='custom'&&!days){alert('Select at least one day');return false}
 let item={...o,name:o.name.trim(),days,target:+o.target,goal:+o.goal,id:id||Date.now()}
@@ -81,7 +94,7 @@ for(let s in db.logs)if(!t.days||s>=today)delete db.logs[s][id];modal.close();sa
 function goal(id=0){let g=db.goals.find(x=>x.id==id)||{target:100,base:0}
 sheet(id?'Edit goal':'New goal',field('Goal name','name',g.name,'text','required maxlength=60 pattern=".*\\S.*"')+field('Target','target',g.target,'number','required min=1')+field('Unit','unit',g.unit,'text','maxlength=24')+field('Progress added manually','base',g.base,'number','required min=0')+'<small>Linked tasks add '+(id?linked(id):0)+' automatically. Link tasks in the Tasks tab.</small>'+(id?remove('deleteGoal('+id+')'):''),o=>{Object.assign(g,o,{id:id||Date.now(),base:+o.base,target:+o.target});if(!id)db.goals.push(g)})}
 function deleteGoal(id){if(confirm('Delete this goal? Linked tasks will stay.')){db.goals=db.goals.filter(x=>x.id!=id);db.tasks.forEach(t=>{if(t.goal==id)t.goal=0});modal.close();save()}}
-function refresh(){let now=iso(new Date());if(now!=today&&!modal.open){if(date==today)date=now;today=now;render()}}
+function refresh(){let now=iso(new Date());if(now!=today&&!modal.open&&!bookOpen){if(date==today)date=now;today=now;render()}}
 setInterval(refresh,15000);document.addEventListener('visibilitychange',refresh)
-window.onstorage=e=>{if(e.key==key&&e.newValue){db=JSON.parse(e.newValue);render()}}
+window.onstorage=e=>{if(e.key==key&&e.newValue){db=JSON.parse(e.newValue);if(!bookOpen)render()}}
 save()
